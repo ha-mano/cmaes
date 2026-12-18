@@ -1,0 +1,71 @@
+name: Equivalence check
+
+# Add a label "equivalence:<algorithm>" to a pull request after the existing tests pass.
+# See tools/equivalence/README.md for details.
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  gate:
+    if: startsWith(github.event.label.name, 'equivalence:')
+    runs-on: ubuntu-latest
+    outputs:
+      algorithm: ${{ steps.algorithm.outputs.name }}
+    steps:
+      - id: algorithm
+        env:
+          LABEL: ${{ github.event.label.name }}
+        run: echo "name=${LABEL#equivalence:}" >> "$GITHUB_OUTPUT"
+      - name: Check that the existing tests have passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # The tests must have passed, and the examples must have passed if they were run.
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$HEAD_SHA&per_page=100" --jq '
+            .workflow_runs
+            | map(select(.path | startswith(".github/workflows/tests.yml")
+                         or startswith(".github/workflows/examples.yml")))
+            | any(.path | startswith(".github/workflows/tests.yml"))
+              and all(.status == "completed" and .conclusion == "success")
+          ')
+          if [ "$passed" != true ]; then
+            echo "::error::The existing tests have not passed on $HEAD_SHA. Re-run this job after they pass."
+            exit 1
+          fi
+  compare:
+    needs: gate
+    name: compare (${{ needs.gate.outputs.algorithm }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ALGORITHM: ${{ needs.gate.outputs.algorithm }}
+      PYTHON: uv run --no-project --with numpy --with scipy python
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+      - name: Check out the base of the pull request
+        run: git worktree add "$RUNNER_TEMP/base" HEAD^1
+      - name: Record the base
+        run: PYTHONPATH="$RUNNER_TEMP/base" $PYTHON tools/equivalence/record.py "$ALGORITHM" base.npz
+      - name: Record the pull request
+        run: PYTHONPATH="$PWD" $PYTHON tools/equivalence/record.py "$ALGORITHM" pr.npz
+      - name: Compare
+        run: $PYTHON tools/equivalence/compare.py base.npz pr.npz --csv errors.csv >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: equivalence-${{ needs.gate.outputs.algorithm }}
+          path: |
+            base.npz
+            pr.npz
+            errors.csv
+          retention-days: 14
