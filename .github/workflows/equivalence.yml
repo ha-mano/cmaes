@@ -26,13 +26,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          passed() {
-            result=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$1" --commit "$HEAD_SHA" \
-              --json status,conclusion --jq "$2")
-            [ "$result" = true ]
-          }
-          all_success='all(.[]; .status == "completed" and .conclusion == "success")'
-          if ! passed tests.yml "length > 0 and $all_success" || ! passed examples.yml "$all_success"; then
+          # The tests must have passed, and the examples must have passed if they were run.
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$HEAD_SHA&per_page=100" --jq '
+            .workflow_runs
+            | map(select(.path | startswith(".github/workflows/tests.yml")
+                         or startswith(".github/workflows/examples.yml")))
+            | any(.path | startswith(".github/workflows/tests.yml"))
+              and all(.status == "completed" and .conclusion == "success")
+          ')
+          if [ "$passed" != true ]; then
             echo "::error::The existing tests have not passed on $HEAD_SHA. Re-run this job after they pass."
             exit 1
           fi
