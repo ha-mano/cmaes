@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import sys
 
 import numpy as np
@@ -23,8 +24,10 @@ from typing import Any
 TOLERANCES = [0.0, 1e-6, 1e-3]
 PARAM_NAMES = ["mean", "sigma", "cov"]
 
-LOG_ERROR_MIN = -17  # An error of zero is plotted here.
+LOG_ERROR_MIN = -17  # An error of zero is drawn here.
 LOG_ERROR_MAX = 3
+ERROR_COLOR = "#1f77b4"
+TOLERANCE_COLOR = "#999999"
 
 parser = argparse.ArgumentParser()
 parser.add_argument("base")
@@ -69,8 +72,8 @@ def format_number(x: float) -> str:
 def format_first_violation(errors: np.ndarray, tolerance: float, first_iteration: int) -> str:
     violations = np.flatnonzero(errors > tolerance)
     if len(violations) == 0:
-        return "✓"
-    return f"✗ {violations[0] + first_iteration}"
+        return "✅"
+    return f"❌ {violations[0] + first_iteration}"
 
 
 def format_table(errors: dict[tuple[str, str], np.ndarray]) -> list[str]:
@@ -89,7 +92,7 @@ def format_table(errors: dict[tuple[str, str], np.ndarray]) -> list[str]:
         cells += [format_number(np.max(e))]
         lines.append("| " + " | ".join(cells) + " |")
         prev_scenario = scenario
-    lines += ["", "✓: never violated, ✗ n: first violated at iteration n"]
+    lines += ["", "✅: never violated, ❌ n: first violated at iteration n"]
     return lines
 
 
@@ -98,20 +101,24 @@ def format_chart(scenario: str, item: str, errors: np.ndarray) -> list[str]:
     with np.errstate(divide="ignore"):
         log_errors = np.clip(np.log10(errors), LOG_ERROR_MIN, LOG_ERROR_MAX)
 
+    # Tolerances are drawn as horizontal lines behind the errors.
+    log_tolerances = [np.log10(t) for t in TOLERANCES if t > 0]
+    colors = [TOLERANCE_COLOR] * len(log_tolerances) + [ERROR_COLOR]
+    config = {
+        "xyChart": {"height": 300},
+        "themeVariables": {"xyChart": {"plotColorPalette": ", ".join(colors)}},
+    }
+
     lines = [
         "```mermaid",
-        '%%{init: {"xyChart": {"height": 300}}}%%',
+        "%%{init: " + json.dumps(config) + "}%%",
         "xychart-beta",
         f'    title "{scenario} / {item}"',
         f'    x-axis "iteration" {first_iteration} --> {first_iteration + len(errors) - 1}',
-        f'    y-axis "log10(error)" {LOG_ERROR_MIN} --> {LOG_ERROR_MAX}',
-        "    line [" + ", ".join([f"{v:.2f}" for v in log_errors]) + "]",
+        f'    y-axis "log10(error)" {LOG_ERROR_MIN - 1} --> {LOG_ERROR_MAX}',
     ]
-    # Tolerances are drawn as horizontal lines.
-    for t in TOLERANCES:
-        if t > 0:
-            lines.append(f"    line [{np.log10(t):g}, {np.log10(t):g}]")
-    lines += ["```"]
+    lines += [f"    line [{t:g}, {t:g}]" for t in log_tolerances]
+    lines += ["    line [" + ", ".join([f"{v:.2f}" for v in log_errors]) + "]", "```"]
     return lines
 
 
@@ -138,9 +145,12 @@ def main() -> None:
 
     lines = [f"### Equivalence check: {base['algorithm']}", ""]
     lines += format_table(errors)
+    lines += [
+        "",
+        f"Charts: an error of 0 is drawn at {LOG_ERROR_MIN}, and gray lines are the tolerances",
+    ]
     for (scenario, item), e in errors.items():
-        if np.max(e) > 0:
-            lines += [""] + format_chart(scenario, item, e)
+        lines += [""] + format_chart(scenario, item, e)
     print("\n".join(lines))
 
     if args.csv is not None:

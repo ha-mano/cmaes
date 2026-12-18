@@ -32,7 +32,8 @@ in units of the standard deviation of the base distribution.
 | `sigma` | `abs(pr - base) / sigma` |
 | `cov` | `abs(pr - base)[i, j] / sqrt(cov[i, i] * cov[j, j])` |
 
-The report shows the first iteration at which each tolerance is violated.
+The report shows the first iteration at which each tolerance is violated,
+and a chart of the errors for each item.
 The job fails if an error exceeds the largest tolerance.
 
 Note that the scenarios differ from the default usage in two points,
